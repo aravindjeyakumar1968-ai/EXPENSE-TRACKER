@@ -1,0 +1,102 @@
+diff --git a/src/expense_tracker/cli.py b/src/expense_tracker/cli.py
+index c6332d1..35b6010 100644
+--- a/src/expense_tracker/cli.py
++++ b/src/expense_tracker/cli.py
+@@ -30,6 +30,8 @@ def build_parser():
+     delete = sub.add_parser("delete", help="delete an expense by id")
+     delete.add_argument("id", type=int, help="id shown in the list")
+ 
++    sub.add_parser("summary", help="show spending totals per category")
++
+     return parser
+ 
+ 
+@@ -43,6 +45,19 @@ def print_table(expenses):
+         print(f"{e.id:<4} {e.date:<11} {e.category:<10} {e.amount:>10.2f}  {e.title}")
+ 
+ 
++def print_summary(tracker):
++    summary = tracker.summary_by_category()
++    if not summary:
++        print("No expenses found.")
++        return
++    print(f"{'Category':<12} {'Total':>10}")
++    print("-" * 23)
++    for category, amount in summary.items():
++        print(f"{category:<12} {amount:>10.2f}")
++    print("-" * 23)
++    print(f"{'ALL':<12} {tracker.total():>10.2f}")
++
++
+ def run(args):
+     tracker = ExpenseTracker.from_records(load_records(args.file))
+ 
+@@ -55,6 +70,8 @@ def run(args):
+         print_table(expenses)
+         if expenses:
+             print(f"\nTotal: {tracker.total(args.category):.2f}")
++    elif args.command == "summary":
++        print_summary(tracker)
+     elif args.command == "delete":
+         removed = tracker.delete(args.id)
+         save_records(args.file, tracker.to_records())
+diff --git a/src/expense_tracker/tracker.py b/src/expense_tracker/tracker.py
+index 21bf92b..0b1ef01 100644
+--- a/src/expense_tracker/tracker.py
++++ b/src/expense_tracker/tracker.py
+@@ -102,3 +102,12 @@ class ExpenseTracker:
+ 
+     def total(self, category=None):
+         return round(sum(e.amount for e in self.all(category)), 2)
++
++    def summary_by_category(self):
++        """Return {category: total} for categories that have expenses,
++        sorted from the highest total to the lowest."""
++        totals = {}
++        for expense in self._expenses:
++            totals[expense.category] = totals.get(expense.category, 0) + expense.amount
++        ordered = sorted(totals.items(), key=lambda item: item[1], reverse=True)
++        return {category: round(amount, 2) for category, amount in ordered}
+diff --git a/tests/test_summary.py b/tests/test_summary.py
+new file mode 100644
+index 0000000..c89b86a
+--- /dev/null
++++ b/tests/test_summary.py
+@@ -0,0 +1,37 @@
++import contextlib
++import io
++import os
++import tempfile
++import unittest
++
++from expense_tracker.cli import main
++from expense_tracker.tracker import ExpenseTracker
++
++
++class TestSummary(unittest.TestCase):
++    def test_summary_groups_and_sorts(self):
++        tracker = ExpenseTracker()
++        tracker.add("Bus", 30, "transport")
++        tracker.add("Rice", 70, "food")
++        tracker.add("Tea", 20.25, "food")
++        self.assertEqual(
++            tracker.summary_by_category(), {"food": 90.25, "transport": 30.0}
++        )
++        self.assertEqual(list(tracker.summary_by_category()), ["food", "transport"])
++
++    def test_summary_empty(self):
++        self.assertEqual(ExpenseTracker().summary_by_category(), {})
++
++    def test_summary_command(self):
++        with tempfile.TemporaryDirectory() as folder:
++            path = os.path.join(folder, "data.json")
++            out = io.StringIO()
++            with contextlib.redirect_stdout(out):
++                main(["--file", path, "add", "Rice", "70", "-c", "food"])
++                main(["--file", path, "summary"])
++            self.assertIn("food", out.getvalue())
++            self.assertIn("ALL", out.getvalue())
++
++
++if __name__ == "__main__":
++    unittest.main()
